@@ -1,4 +1,12 @@
-import { createPlace, deletePlace, getGlobeData, getStats, searchAll } from './api.js';
+import {
+  createPlace,
+  deletePlace,
+  getConflicts,
+  getCountryLive,
+  getGlobeData,
+  getStats,
+  searchAll
+} from './api.js';
 import { createEarthScene } from './globe.js';
 
 const globeContainer = document.getElementById('globe-container');
@@ -14,6 +22,7 @@ const inspectorTitle = document.getElementById('inspector-title');
 const inspectorBody = document.getElementById('inspector-body');
 const inspectorClose = document.getElementById('inspector-close');
 
+const continentsList = document.getElementById('continents-list');
 const placesList = document.getElementById('places-list');
 const placesCount = document.getElementById('places-count');
 
@@ -31,8 +40,10 @@ const statusStats = document.getElementById('status-stats');
 const statusCoords = document.getElementById('status-coords');
 
 let globeData = { countries: [], waters: [], continents: [], places: [] };
+let conflictsByCountry = {};
 let pinMode = false;
 let searchTimer = null;
+let liveRequestId = 0;
 
 function formatNumber(value) {
   if (value == null) return '—';
@@ -42,6 +53,11 @@ function formatNumber(value) {
 function formatCoord(value, pos, neg) {
   if (!Number.isFinite(value)) return '—';
   return `${Math.abs(value).toFixed(2)}° ${value >= 0 ? pos : neg}`;
+}
+
+function formatLocalTime(isoLike) {
+  if (!isoLike) return '—';
+  return isoLike.replace('T', ' ');
 }
 
 function setPinMode(enabled) {
@@ -72,8 +88,109 @@ function showInspector(badge, title, html) {
 }
 
 function hideInspector() {
+  liveRequestId += 1;
   inspector.classList.add('hidden');
   earth.setSelectedCountry(null);
+}
+
+function renderWarCard(warStatus) {
+  if (!warStatus) {
+    return `
+      <div class="section-card">
+        <div class="section-card-title"><span>War / Conflict Status</span></div>
+        <p class="muted-note">Live conflict status unavailable right now.</p>
+      </div>
+    `;
+  }
+
+  if (!warStatus.inConflict) {
+    return `
+      <div class="section-card war-card war-none">
+        <div class="section-card-title">
+          <span>War / Conflict Status</span>
+          <span class="pill pill-ok">Peaceful</span>
+        </div>
+        <p class="muted-note">No active armed conflict listed.</p>
+      </div>
+    `;
+  }
+
+  const cardClass =
+    warStatus.severity === 'major_war'
+      ? 'war-major'
+      : warStatus.severity === 'minor_war'
+        ? 'war-minor'
+        : 'war-conflict';
+  const pillClass = warStatus.severity === 'major_war' ? 'pill-danger' : 'pill-warn';
+
+  const items = warStatus.conflicts
+    .map(
+      (c) => `
+        <li>
+          <strong>${escapeHtml(c.name)}</strong>
+          <span class="muted-note">${escapeHtml(c.severityLabel)}${c.startYear ? ` · Since ${c.startYear}` : ''}</span>
+        </li>
+      `
+    )
+    .join('');
+
+  return `
+    <div class="section-card war-card ${cardClass}">
+      <div class="section-card-title">
+        <span>War / Conflict Alert</span>
+        <span class="pill ${pillClass}">${escapeHtml(warStatus.severityLabel)}</span>
+      </div>
+      <ul class="conflict-list">${items}</ul>
+      <a class="link-subtle" href="${escapeHtml(warStatus.sourceUrl)}" target="_blank" rel="noopener noreferrer">
+        View live conflict source ↗
+      </a>
+    </div>
+  `;
+}
+
+function renderWeatherCard(weather, capital) {
+  if (!weather) {
+    return `
+      <div class="section-card">
+        <div class="section-card-title"><span>Live Weather</span></div>
+        <p class="muted-note">Live weather unavailable right now.</p>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="section-card">
+      <div class="section-card-title">
+        <span>Live Weather${capital ? ` · ${escapeHtml(capital)}` : ''}</span>
+        <span>${weather.isDay ? 'Day' : 'Night'}</span>
+      </div>
+      <div class="weather-main">
+        <span class="weather-temp">${Number(weather.temperatureC).toFixed(1)}°C</span>
+        <span class="weather-cond">${escapeHtml(weather.condition)}</span>
+      </div>
+      <div class="weather-sub">
+        <span>Feels like ${Number(weather.feelsLikeC).toFixed(1)}°C</span>
+        <span>Humidity ${weather.humidity}%</span>
+        <span>Wind ${weather.windKmh} km/h</span>
+      </div>
+      <span class="muted-note">Local time: ${escapeHtml(formatLocalTime(weather.localTime))} (${escapeHtml(weather.timezone)})</span>
+    </div>
+  `;
+}
+
+function renderSummaryCard(summary) {
+  if (!summary || !summary.extract) return '';
+  return `
+    <div class="section-card">
+      <div class="section-card-title"><span>Updated Overview</span></div>
+      <p class="summary-text">${escapeHtml(summary.extract)}</p>
+      ${
+        summary.url
+          ? `<a class="link-subtle" href="${escapeHtml(summary.url)}" target="_blank" rel="noopener noreferrer">Read more on Wikipedia ↗</a>`
+          : ''
+      }
+    </div>
+  `;
 }
 
 function inspectCountry(country) {
@@ -81,15 +198,55 @@ function inspectCountry(country) {
   const targetLat = country.capitalLat ?? country.lat;
   const targetLng = country.capitalLng ?? country.lng;
   if (targetLat != null && targetLng != null) {
-    earth.flyTo(targetLat, targetLng, 195);
+    earth.flyTo(targetLat, targetLng, 165);
   }
+
+  const details = country.details || {};
+  const currenciesText = details.currencies?.length
+    ? details.currencies.map((c) => `${c.name}${c.symbol ? ` (${c.symbol})` : ''}`).join(', ')
+    : '—';
+  const languagesText = details.languages?.length ? details.languages.slice(0, 4).join(', ') : '—';
+  const neighbors = (details.borders || [])
+    .map((code) => globeData.countries.find((c) => c.cca3 === code))
+    .filter(Boolean);
+
+  const neighborHtml = neighbors.length
+    ? `
+      <div class="section-card">
+        <div class="section-card-title"><span>Bordering Countries (${neighbors.length})</span></div>
+        <div class="chip-list" id="neighbor-chips">
+          ${neighbors
+            .map(
+              (n) =>
+                `<button class="chip" type="button" data-cca3="${escapeHtml(n.cca3)}">${n.flag ? `${escapeHtml(n.flag)} ` : ''}${escapeHtml(n.name)}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+    : '';
 
   const title = country.flag ? `${country.flag} ${country.name}` : country.name;
   showInspector(
     country.continent || 'Country',
     title,
     `
-      ${country.officialName && country.officialName !== country.name ? `<p class="summary-text">${escapeHtml(country.officialName)}</p>` : ''}
+      ${country.officialName && country.officialName !== country.name ? `<p class="muted-note">${escapeHtml(country.officialName)}</p>` : ''}
+
+      <div id="live-war-slot">
+        <div class="section-card">
+          <div class="section-card-title"><span>War / Conflict Status</span></div>
+          <p class="muted-note">Checking live conflict status...</p>
+        </div>
+      </div>
+
+      <div id="live-weather-slot">
+        <div class="section-card">
+          <div class="section-card-title"><span>Live Weather</span></div>
+          <p class="muted-note">Loading current weather...</p>
+        </div>
+      </div>
+
       <div class="meta-grid">
         <div class="meta-item">
           <span class="meta-label">Capital</span>
@@ -107,12 +264,61 @@ function inspectCountry(country) {
           <span class="meta-label">Subregion</span>
           <span class="meta-value">${escapeHtml(country.subregion || '—')}</span>
         </div>
+        <div class="meta-item">
+          <span class="meta-label">Languages</span>
+          <span class="meta-value">${escapeHtml(languagesText)}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Currency</span>
+          <span class="meta-value">${escapeHtml(currenciesText)}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Calling Code</span>
+          <span class="meta-value">${escapeHtml(details.callingCode || '—')}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">UN Member</span>
+          <span class="meta-value">${details.unMember ? 'Yes' : 'No'}</span>
+        </div>
       </div>
+
+      ${neighborHtml}
+      <div id="live-summary-slot"></div>
     `
   );
+
+  // Wire clickable neighbor chips
+  const neighborChips = document.getElementById('neighbor-chips');
+  neighborChips?.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-cca3]');
+    if (!btn) return;
+    const neighbor = globeData.countries.find((c) => c.cca3 === btn.dataset.cca3);
+    if (neighbor) inspectCountry(neighbor);
+  });
+
+  // Fetch live weather, conflict/war status, and Wikipedia overview
+  const reqId = ++liveRequestId;
+  getCountryLive(country.cca3)
+    .then((live) => {
+      if (reqId !== liveRequestId) return;
+      const warSlot = document.getElementById('live-war-slot');
+      const weatherSlot = document.getElementById('live-weather-slot');
+      const summarySlot = document.getElementById('live-summary-slot');
+      if (warSlot) warSlot.innerHTML = renderWarCard(live.warStatus);
+      if (weatherSlot) weatherSlot.innerHTML = renderWeatherCard(live.weather, country.capital);
+      if (summarySlot) summarySlot.innerHTML = renderSummaryCard(live.summary);
+    })
+    .catch(() => {
+      if (reqId !== liveRequestId) return;
+      const warSlot = document.getElementById('live-war-slot');
+      const weatherSlot = document.getElementById('live-weather-slot');
+      if (warSlot) warSlot.innerHTML = renderWarCard(null);
+      if (weatherSlot) weatherSlot.innerHTML = renderWeatherCard(null, country.capital);
+    });
 }
 
 function inspectWater(water) {
+  liveRequestId += 1;
   earth.setSelectedCountry(null);
   earth.flyTo(water.lat, water.lng, 230);
   showInspector(
@@ -130,9 +336,12 @@ function inspectWater(water) {
 }
 
 function inspectContinent(continent) {
+  liveRequestId += 1;
   earth.setSelectedCountry(null);
-  earth.flyTo(continent.lat, continent.lng, 260);
-  const count = globeData.countries.filter((c) => c.continent === continent.name).length;
+  // Fly in close enough that country names appear in 3D
+  earth.flyTo(continent.lat, continent.lng, 185);
+  const countriesInContinent = globeData.countries.filter((c) => c.continent === continent.name);
+
   showInspector(
     'Continent',
     continent.name,
@@ -141,14 +350,34 @@ function inspectContinent(continent) {
       <div class="meta-grid">
         <div class="meta-item">
           <span class="meta-label">Countries / Territories</span>
-          <span class="meta-value">${count}</span>
+          <span class="meta-value">${countriesInContinent.length}</span>
+        </div>
+      </div>
+      <div class="section-card">
+        <div class="section-card-title"><span>Countries in ${escapeHtml(continent.name)}</span></div>
+        <div class="continent-countries" id="continent-country-chips">
+          ${countriesInContinent
+            .map((c) => {
+              const inWar = Boolean(conflictsByCountry[c.cca3]);
+              return `<button class="chip" type="button" data-cca3="${escapeHtml(c.cca3)}">${c.flag ? `${escapeHtml(c.flag)} ` : ''}${escapeHtml(c.name)}${inWar ? ' ⚠' : ''}</button>`;
+            })
+            .join('')}
         </div>
       </div>
     `
   );
+
+  const chips = document.getElementById('continent-country-chips');
+  chips?.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-cca3]');
+    if (!btn) return;
+    const country = globeData.countries.find((c) => c.cca3 === btn.dataset.cca3);
+    if (country) inspectCountry(country);
+  });
 }
 
 function inspectPlace(place) {
+  liveRequestId += 1;
   earth.setSelectedCountry(null);
   earth.flyTo(place.lat, place.lng, 180);
   showInspector(
@@ -183,6 +412,18 @@ function inspectPlace(place) {
       alert(err.message);
     }
   });
+}
+
+function renderContinentsList() {
+  continentsList.innerHTML = '';
+  for (const continent of globeData.continents) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip';
+    btn.textContent = continent.name;
+    btn.addEventListener('click', () => inspectContinent(continent));
+    continentsList.appendChild(btn);
+  }
 }
 
 function renderPlacesList() {
@@ -244,6 +485,7 @@ const earth = createEarthScene(globeContainer, {
 // Wire layer toggles
 const layerToggles = [
   ['toggle-borders', 'borders'],
+  ['toggle-country-names', 'countryNames'],
   ['toggle-capitals', 'capitals'],
   ['toggle-waters', 'waters'],
   ['toggle-continents', 'continents'],
@@ -363,8 +605,17 @@ async function init() {
   try {
     globeData = await getGlobeData();
     earth.setData(globeData);
+    renderContinentsList();
     renderPlacesList();
     await refreshStats();
+
+    // Load live conflict badges in background without delaying initial globe load
+    getConflicts()
+      .then((data) => {
+        conflictsByCountry = data?.byCountry || {};
+        earth.setConflicts(conflictsByCountry);
+      })
+      .catch(() => {});
   } catch (err) {
     statusStats.textContent = `Error loading data: ${err.message}`;
   } finally {

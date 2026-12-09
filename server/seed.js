@@ -10,7 +10,7 @@ import {
 } from './catalog.js';
 import { dataDir, openDb } from './db.js';
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 function readJson(name) {
   const file = path.join(dataDir, name);
@@ -153,6 +153,7 @@ function createSchema(db) {
       independent INTEGER,
       flag TEXT,
       search_text TEXT,
+      details TEXT,
       geometry TEXT
     );
     CREATE TABLE IF NOT EXISTS waters (
@@ -236,8 +237,8 @@ function seed() {
     INSERT INTO countries (
       cca3, cca2, name, official_name, capital, capital_lat, capital_lng,
       lat, lng, continent, subregion, population, area, independent, flag,
-      search_text, geometry
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      search_text, details, geometry
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertWater = db.prepare(`
     INSERT INTO waters (kind, name, lat, lng, area_km2, summary)
@@ -294,6 +295,29 @@ function seed() {
           .join(' ')
       );
 
+      const currencies = country.currencies
+        ? Object.entries(country.currencies).map(([code, info]) => ({
+            code,
+            name: info.name,
+            symbol: info.symbol || ''
+          }))
+        : [];
+      const languages = country.languages ? Object.values(country.languages) : [];
+      const callingCode =
+        country.idd?.root
+          ? `${country.idd.root}${country.idd.suffixes?.length === 1 ? country.idd.suffixes[0] : ''}`
+          : null;
+      const details = {
+        currencies,
+        languages,
+        borders: Array.isArray(country.borders) ? country.borders : [],
+        unMember: Boolean(country.unMember),
+        landlocked: Boolean(country.landlocked),
+        callingCode,
+        tld: Array.isArray(country.tld) ? country.tld[0] || null : null,
+        demonym: country.demonyms?.eng?.m || null
+      };
+
       insertCountry.run(
         country.cca3,
         country.cca2,
@@ -311,6 +335,7 @@ function seed() {
         country.independent ? 1 : 0,
         country.flag || null,
         searchText,
+        JSON.stringify(details),
         geometry ? JSON.stringify(geometry) : null
       );
     }

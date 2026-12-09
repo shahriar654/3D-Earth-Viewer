@@ -32,7 +32,8 @@ export function countryDto(row, includeGeometry = false) {
     population: row.population,
     area: row.area,
     independent: Boolean(row.independent),
-    flag: row.flag
+    flag: row.flag,
+    details: row.details ? JSON.parse(row.details) : null
   };
 
   if (includeGeometry) {

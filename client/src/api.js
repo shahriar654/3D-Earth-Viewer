@@ -26,6 +26,14 @@ export function getCountry(cca3) {
   return request(`/api/countries/${encodeURIComponent(cca3)}`);
 }
 
+export function getCountryLive(cca3) {
+  return request(`/api/countries/${encodeURIComponent(cca3)}/live`);
+}
+
+export function getConflicts() {
+  return request('/api/conflicts');
+}
+
 export function createPlace(payload) {
   return request('/api/places', {
     method: 'POST',
