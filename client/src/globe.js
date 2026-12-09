@@ -515,10 +515,11 @@ export function createEarthScene(container, callbacks = {}) {
         return country;
       }
     }
-    // Fallback for small island nations without polygons when zoomed in
+    // Fallback for small island nations without border polygons
     let nearest = null;
     let bestDist = 2.2;
     for (const country of state.countries) {
+      if (country.geometry) continue;
       const cLat = country.capitalLat ?? country.lat;
       const cLng = country.capitalLng ?? country.lng;
       if (!Number.isFinite(cLat) || !Number.isFinite(cLng)) continue;
