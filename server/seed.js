@@ -202,7 +202,6 @@ function ensureSchema(db) {
       DROP TABLE IF EXISTS countries;
       DROP TABLE IF EXISTS waters;
       DROP TABLE IF EXISTS continents;
-      DROP TABLE IF EXISTS places;
       DROP TABLE IF EXISTS meta;
     `);
     createSchema(db);
