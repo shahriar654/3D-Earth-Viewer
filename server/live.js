@@ -88,7 +88,10 @@ const CONFLICT_NAME_ALIASES = {
   'south korea': 'KOR',
   'taiwan': 'TWN',
   'kosovo': 'UNK',
-  'somaliland': 'SOM'
+  'somaliland': 'SOM',
+  'sahrawi republic': 'ESH',
+  'sahrawi arab democratic republic': 'ESH',
+  'western sahara': 'ESH'
 };
 
 function fold(value) {
