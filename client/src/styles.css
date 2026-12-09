@@ -1,6 +1,6 @@
 :root {
   --bg: #040814;
-  --panel: rgba(10, 18, 36, 0.78);
+  --panel: rgba(8, 15, 32, 0.88);
   --panel-border: rgba(148, 184, 255, 0.2);
   --text: #e8f0ff;
   --muted: #98abc9;
@@ -49,8 +49,6 @@ body,
   background: var(--panel);
   border: 1px solid var(--panel-border);
   border-radius: var(--radius);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow);
 }
 
