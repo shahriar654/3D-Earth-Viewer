@@ -5,6 +5,93 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 const DEFAULT_CAMERA_DISTANCE = 320;
 const GLOBE_RADIUS = 100;
 
+function latLngToVec3(globe, lat, lng, altitude = 0) {
+  const { x, y, z } = globe.getCoords(lat, lng, altitude);
+  return new THREE.Vector3(x, y, z);
+}
+
+function buildBorderLines(globe, countries) {
+  const positions = [];
+
+  function pushRing(ring) {
+    if (!ring || ring.length < 2) return;
+    for (let i = 0; i < ring.length - 1; i += 1) {
+      const [lng1, lat1] = ring[i];
+      const [lng2, lat2] = ring[i + 1];
+      const a = globe.getCoords(lat1, lng1, 0.004);
+      const b = globe.getCoords(lat2, lng2, 0.004);
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  }
+
+  for (const country of countries) {
+    const geom = country.geometry;
+    if (!geom) continue;
+    if (geom.type === 'Polygon') {
+      for (const ring of geom.coordinates) pushRing(ring);
+    } else if (geom.type === 'MultiPolygon') {
+      for (const polygon of geom.coordinates) {
+        for (const ring of polygon) pushRing(ring);
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const material = new THREE.LineBasicMaterial({
+    color: 0xc8e0ff,
+    transparent: true,
+    opacity: 0.42
+  });
+  return new THREE.LineSegments(geometry, material);
+}
+
+function createTextSprite(text, { color = '#e8f0ff', fontSize = 26, scale = 12 } = {}) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.font = font;
+
+  const paddingX = 14;
+  const paddingY = 8;
+  const textWidth = Math.ceil(ctx.measureText(text).width);
+  canvas.width = Math.max(2, textWidth + paddingX * 2);
+  canvas.height = Math.max(2, fontSize + paddingY * 2);
+
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(4, 8, 20, 0.85)';
+  ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+  ctx.fillStyle = color;
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false
+  });
+
+  const sprite = new THREE.Sprite(material);
+  const aspect = canvas.width / canvas.height;
+  sprite.scale.set(scale * aspect, scale, 1);
+  return sprite;
+}
+
+function disposeGroup(group) {
+  while (group.children.length) {
+    const child = group.children.pop();
+    if (child.material?.map) child.material.map.dispose();
+    if (child.material) child.material.dispose();
+    if (child.geometry) child.geometry.dispose();
+  }
+}
+
 export function createEarthScene(container, callbacks = {}) {
   const { onSelectCountry, onSurfaceClick, onPointerCoords } = callbacks;
 
@@ -18,19 +105,22 @@ export function createEarthScene(container, callbacks = {}) {
   );
   camera.position.set(0, 75, DEFAULT_CAMERA_DISTANCE);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    powerPreference: 'high-performance'
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(container.clientWidth, container.clientHeight);
   container.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.06;
+  controls.dampingFactor = 0.08;
   controls.enablePan = false;
   controls.minDistance = 128;
   controls.maxDistance = 650;
-  controls.rotateSpeed = 0.65;
-  controls.zoomSpeed = 0.85;
+  controls.rotateSpeed = 0.7;
+  controls.zoomSpeed = 0.9;
 
   // Lighting
   const ambientLight = new THREE.AmbientLight(0xdbe8ff, 1.35);
@@ -44,33 +134,48 @@ export function createEarthScene(container, callbacks = {}) {
   rimLight.position.set(-240, -100, -180);
   scene.add(rimLight);
 
+  let needsRender = true;
+  const requestRender = () => {
+    needsRender = true;
+  };
+
+  controls.addEventListener('change', requestRender);
+
   // Night sky backdrop sphere
   const textureLoader = new THREE.TextureLoader();
-  const skyTexture = textureLoader.load('/textures/night-sky.png');
+  const skyTexture = textureLoader.load('/textures/night-sky.png', requestRender);
   skyTexture.colorSpace = THREE.SRGBColorSpace;
-  const skyGeo = new THREE.SphereGeometry(1600, 32, 32);
+  const skyGeo = new THREE.SphereGeometry(1600, 24, 24);
   const skyMat = new THREE.MeshBasicMaterial({ map: skyTexture, side: THREE.BackSide });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   scene.add(skyDome);
 
-  // Globe
-  const globe = new ThreeGlobe({ waitForGlobeReady: true, animateIn: true })
+  // Globe (merged points + zero transition lag)
+  const globe = new ThreeGlobe({ waitForGlobeReady: true, animateIn: false })
     .globeImageUrl('/textures/earth-day.jpg')
     .bumpImageUrl('/textures/earth-topology.png')
     .showAtmosphere(true)
     .atmosphereColor('#4da3ff')
-    .atmosphereAltitude(0.16)
-    .showGraticules(false);
+    .atmosphereAltitude(0.15)
+    .showGraticules(false)
+    .pointsMerge(true)
+    .pointsTransitionDuration(0)
+    .polygonsTransitionDuration(0)
+    .onGlobeReady(requestRender);
 
   const globeMat = globe.globeMaterial();
   if (globeMat) {
-    globeMat.bumpScale = 2.5;
+    globeMat.bumpScale = 2.2;
   }
 
   scene.add(globe);
 
-  // Internal dataset and state
-  let state = {
+  // Custom lightweight layers attached to the globe
+  let borderLines = null;
+  const labelGroup = new THREE.Group();
+  globe.add(labelGroup);
+
+  const state = {
     countries: [],
     waters: [],
     continents: [],
@@ -89,30 +194,24 @@ export function createEarthScene(container, callbacks = {}) {
 
   let flyAnimation = null;
 
-  function refreshPolygons() {
-    const data = state.layers.borders
-      ? state.countries.filter((c) => c.geometry)
-      : [];
+  function refreshBorders() {
+    if (borderLines) {
+      borderLines.visible = state.layers.borders;
+    }
+  }
+
+  function refreshSelectedPolygon() {
+    const selected = state.selectedCca3
+      ? state.countries.find((c) => c.cca3 === state.selectedCca3 && c.geometry)
+      : null;
 
     globe
-      .polygonsData(data)
+      .polygonsData(selected ? [selected] : [])
       .polygonGeoJsonGeometry((d) => d.geometry)
-      .polygonCapColor((d) =>
-        d.cca3 === state.selectedCca3
-          ? 'rgba(77, 163, 255, 0.45)'
-          : 'rgba(255, 255, 255, 0.02)'
-      )
-      .polygonSideColor((d) =>
-        d.cca3 === state.selectedCca3
-          ? 'rgba(77, 163, 255, 0.65)'
-          : 'rgba(120, 175, 255, 0.12)'
-      )
-      .polygonStrokeColor((d) =>
-        d.cca3 === state.selectedCca3
-          ? '#93c5fd'
-          : 'rgba(200, 224, 255, 0.35)'
-      )
-      .polygonAltitude((d) => (d.cca3 === state.selectedCca3 ? 0.018 : 0.004));
+      .polygonCapColor(() => 'rgba(77, 163, 255, 0.42)')
+      .polygonSideColor(() => 'rgba(77, 163, 255, 0.6)')
+      .polygonStrokeColor(() => '#93c5fd')
+      .polygonAltitude(() => 0.015);
   }
 
   function refreshPoints() {
@@ -121,13 +220,11 @@ export function createEarthScene(container, callbacks = {}) {
       for (const c of state.countries) {
         if (c.capitalLat != null && c.capitalLng != null) {
           points.push({
-            kind: 'capital',
             lat: c.capitalLat,
             lng: c.capitalLng,
             color: c.cca3 === state.selectedCca3 ? '#fde047' : '#38bdf8',
             altitude: c.cca3 === state.selectedCca3 ? 0.04 : 0.012,
-            radius: c.cca3 === state.selectedCca3 ? 0.42 : 0.22,
-            ref: c
+            radius: c.cca3 === state.selectedCca3 ? 0.42 : 0.22
           });
         }
       }
@@ -135,13 +232,11 @@ export function createEarthScene(container, callbacks = {}) {
     if (state.layers.places) {
       for (const p of state.places) {
         points.push({
-          kind: 'place',
           lat: p.lat,
           lng: p.lng,
           color: '#fb7185',
           altitude: 0.045,
-          radius: 0.45,
-          ref: p
+          radius: 0.45
         });
       }
     }
@@ -156,58 +251,55 @@ export function createEarthScene(container, callbacks = {}) {
   }
 
   function refreshLabels() {
-    const labels = [];
+    disposeGroup(labelGroup);
+
+    const addLabel = (lat, lng, text, style, altitude) => {
+      const sprite = createTextSprite(text, style);
+      const pos = latLngToVec3(globe, lat, lng, altitude);
+      sprite.position.copy(pos);
+      sprite.userData.normal = pos.clone().normalize();
+      labelGroup.add(sprite);
+    };
+
     if (state.layers.continents) {
       for (const cont of state.continents) {
-        labels.push({
-          lat: cont.lat,
-          lng: cont.lng,
-          text: cont.name.toUpperCase(),
-          color: 'rgba(255, 245, 210, 0.9)',
-          size: 1.5,
-          altitude: 0.015,
-          includeDot: false
-        });
-      }
-    }
-    if (state.layers.waters) {
-      for (const w of state.waters) {
-        labels.push({
-          lat: w.lat,
-          lng: w.lng,
-          text: w.name,
-          color: w.kind === 'ocean' ? 'rgba(125, 211, 252, 0.85)' : 'rgba(147, 197, 253, 0.65)',
-          size: w.kind === 'ocean' ? 1.15 : 0.68,
-          altitude: 0.012,
-          includeDot: false
-        });
-      }
-    }
-    if (state.layers.places) {
-      for (const p of state.places) {
-        labels.push({
-          lat: p.lat,
-          lng: p.lng,
-          text: p.name,
-          color: '#fda4af',
-          size: 0.95,
-          altitude: 0.052,
-          includeDot: true
-        });
+        addLabel(
+          cont.lat,
+          cont.lng,
+          cont.name.toUpperCase(),
+          { color: '#fff3c4', fontSize: 28, scale: 8.5 },
+          0.025
+        );
       }
     }
 
-    globe
-      .labelsData(labels)
-      .labelLat('lat')
-      .labelLng('lng')
-      .labelText('text')
-      .labelColor('color')
-      .labelSize('size')
-      .labelAltitude('altitude')
-      .labelIncludeDot('includeDot')
-      .labelDotRadius(0.25)
-      .labelResolution(2);
+    if (state.layers.waters) {
+      for (const w of state.waters) {
+        addLabel(
+          w.lat,
+          w.lng,
+          w.name,
+          {
+            color: w.kind === 'ocean' ? '#7dd3fc' : '#93c5fd',
+            fontSize: w.kind === 'ocean' ? 24 : 18,
+            scale: w.kind === 'ocean' ? 6.8 : 4.4
+          },
+          0.02
+        );
+      }
+    }
+
+    if (state.layers.places) {
+      for (const p of state.places) {
+        addLabel(
+          p.lat,
+          p.lng,
+          p.name,
+          { color: '#fda4af', fontSize: 22, scale: 5.5 },
+          0.06
+        );
+      }
+    }
   }
 
   function setData({ countries, waters, continents, places }) {
@@ -215,33 +307,47 @@ export function createEarthScene(container, callbacks = {}) {
     state.waters = waters || [];
     state.continents = continents || [];
     state.places = places || [];
-    refreshPolygons();
+
+    if (borderLines) {
+      globe.remove(borderLines);
+      borderLines.geometry.dispose();
+      borderLines.material.dispose();
+    }
+    borderLines = buildBorderLines(globe, state.countries);
+    borderLines.visible = state.layers.borders;
+    globe.add(borderLines);
+
+    refreshSelectedPolygon();
     refreshPoints();
     refreshLabels();
+    requestRender();
   }
 
   function setPlaces(places) {
     state.places = places || [];
     refreshPoints();
     refreshLabels();
+    requestRender();
   }
 
   function setSelectedCountry(cca3) {
     state.selectedCca3 = cca3 || null;
-    refreshPolygons();
+    refreshSelectedPolygon();
     refreshPoints();
+    requestRender();
   }
 
   function setLayer(key, value) {
     state.layers[key] = Boolean(value);
-    if (key === 'borders') refreshPolygons();
+    if (key === 'borders') refreshBorders();
     if (key === 'capitals' || key === 'places') refreshPoints();
     if (key === 'waters' || key === 'continents' || key === 'places') refreshLabels();
     if (key === 'graticules') globe.showGraticules(state.layers.graticules);
     if (key === 'autoRotate') controls.autoRotate = state.layers.autoRotate;
+    requestRender();
   }
 
-  function flyTo(lat, lng, distance = 220, durationMs = 900) {
+  function flyTo(lat, lng, distance = 220, durationMs = 750) {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const coords = globe.getCoords(lat, lng, 0);
     const targetDir = new THREE.Vector3(coords.x, coords.y, coords.z).normalize();
@@ -252,10 +358,11 @@ export function createEarthScene(container, callbacks = {}) {
       startTime: performance.now(),
       durationMs
     };
+    requestRender();
   }
 
   function resetView() {
-    flyTo(20, 10, DEFAULT_CAMERA_DISTANCE, 850);
+    flyTo(20, 10, DEFAULT_CAMERA_DISTANCE, 700);
   }
 
   // Raycasting for globe surface and country clicks
@@ -263,6 +370,7 @@ export function createEarthScene(container, callbacks = {}) {
   const pointer = new THREE.Vector2();
   const globeHitSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS);
   let pointerDownPos = null;
+  let pendingMoveEvent = null;
 
   function getPointerNdc(event) {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -295,9 +403,8 @@ export function createEarthScene(container, callbacks = {}) {
   });
 
   renderer.domElement.addEventListener('pointermove', (event) => {
-    if (!onPointerCoords) return;
-    const hit = intersectSurface(event);
-    onPointerCoords(hit);
+    if (!onPointerCoords || pointerDownPos) return;
+    pendingMoveEvent = event;
   });
 
   renderer.domElement.addEventListener('pointerup', (event) => {
@@ -328,14 +435,25 @@ export function createEarthScene(container, callbacks = {}) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
+    requestRender();
   }
   window.addEventListener('resize', onResize);
 
+  const camDir = new THREE.Vector3();
   let rafId = 0;
+
   function animate(now) {
     rafId = requestAnimationFrame(animate);
 
+    if (pendingMoveEvent) {
+      const ev = pendingMoveEvent;
+      pendingMoveEvent = null;
+      onPointerCoords(intersectSurface(ev));
+    }
+
+    let animating = false;
     if (flyAnimation) {
+      animating = true;
       const t = Math.min(1, (now - flyAnimation.startTime) / flyAnimation.durationMs);
       const eased = 1 - Math.pow(1 - t, 3);
       const currentRadius = THREE.MathUtils.lerp(
@@ -352,7 +470,20 @@ export function createEarthScene(container, callbacks = {}) {
       if (t >= 1) flyAnimation = null;
     }
 
-    controls.update();
+    const moved = controls.update();
+    if (!needsRender && !moved && !animating && !state.layers.autoRotate) {
+      return;
+    }
+    needsRender = false;
+
+    // Hide labels on the far side of Earth
+    if (labelGroup.children.length) {
+      camDir.copy(camera.position).normalize();
+      for (const sprite of labelGroup.children) {
+        sprite.visible = sprite.userData.normal.dot(camDir) > 0.15;
+      }
+    }
+
     renderer.render(scene, camera);
   }
   rafId = requestAnimationFrame(animate);
@@ -367,6 +498,11 @@ export function createEarthScene(container, callbacks = {}) {
     dispose() {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
+      disposeGroup(labelGroup);
+      if (borderLines) {
+        borderLines.geometry.dispose();
+        borderLines.material.dispose();
+      }
       controls.dispose();
       renderer.dispose();
       renderer.domElement.remove();
