@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D Earth Viewer</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="globe-container" aria-label="Interactive 3D Earth"></div>
+
+      <header class="top-bar panel">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1>3D Earth Viewer</h1>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search countries, capitals, oceans, seas, or places..."
+            autocomplete="off"
+          />
+          <ul id="search-results" class="search-results hidden" role="listbox"></ul>
+        </div>
+
+        <div class="top-actions">
+          <button id="btn-pin-mode" class="btn" type="button" title="Click on the globe to save a place">
+            Pin Place
+          </button>
+          <button id="btn-reset-view" class="btn" type="button" title="Reset camera view">
+            Reset View
+          </button>
+        </div>
+      </header>
+
+      <aside class="controls panel">
+        <h2>Layers</h2>
+        <label class="toggle">
+          <input id="toggle-borders" type="checkbox" checked />
+          <span>Country Borders</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-capitals" type="checkbox" checked />
+          <span>Capitals</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-waters" type="checkbox" checked />
+          <span>Oceans &amp; Seas</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-continents" type="checkbox" checked />
+          <span>Continents</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-places" type="checkbox" checked />
+          <span>Saved Places</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-graticules" type="checkbox" />
+          <span>Lat/Lng Grid</span>
+        </label>
+        <label class="toggle">
+          <input id="toggle-autorotate" type="checkbox" />
+          <span>Auto-Rotate</span>
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="places-header">
+          <h2>Saved Places</h2>
+          <span id="places-count" class="badge">0</span>
+        </div>
+        <ul id="places-list" class="places-list"></ul>
+      </aside>
+
+      <aside id="inspector" class="inspector panel hidden">
+        <div class="inspector-header">
+          <div id="inspector-title-wrap">
+            <span id="inspector-badge" class="badge"></span>
+            <h2 id="inspector-title"></h2>
+          </div>
+          <button id="inspector-close" class="icon-btn" type="button" aria-label="Close inspector">
+            &times;
+          </button>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+
+      <div id="place-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="place-modal-title">
+        <form id="place-form" class="modal-card panel">
+          <div class="inspector-header">
+            <h2 id="place-modal-title">Save Place</h2>
+            <button id="place-modal-close" class="icon-btn" type="button" aria-label="Close">
+              &times;
+            </button>
+          </div>
+          <label class="field">
+            <span>Name</span>
+            <input id="place-name" name="name" type="text" required maxlength="80" placeholder="e.g. Mount Everest" />
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Latitude</span>
+              <input id="place-lat" name="lat" type="number" step="0.0001" min="-90" max="90" required />
+            </label>
+            <label class="field">
+              <span>Longitude</span>
+              <input id="place-lng" name="lng" type="number" step="0.0001" min="-180" max="180" required />
+            </label>
+          </div>
+          <label class="field">
+            <span>Note (optional)</span>
+            <textarea id="place-note" name="note" rows="3" maxlength="280" placeholder="Add a short note..."></textarea>
+          </label>
+          <p id="place-error" class="error-text hidden"></p>
+          <div class="modal-actions">
+            <button id="place-cancel" class="btn" type="button">Cancel</button>
+            <button class="btn btn-primary" type="submit">Save</button>
+          </div>
+        </form>
+      </div>
+
+      <footer class="status-bar panel">
+        <span id="status-stats">Loading Earth data...</span>
+        <span id="status-hint">Drag to orbit · Scroll to zoom · Click a country to inspect</span>
+        <span id="status-coords">Lat — · Lng —</span>
+      </footer>
+
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="spinner"></div>
+        <p>Loading 3D Earth...</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

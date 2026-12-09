@@ -184,6 +184,12 @@ function createSchema(db) {
 }
 
 function ensureSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
   const current = db.prepare(`SELECT value FROM meta WHERE key = 'schema'`).get();
   if (!current) {
     createSchema(db);
