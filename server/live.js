@@ -240,10 +240,11 @@ function parseConflictsWikitext(wikitext, countryLookup) {
 
       const conflictLines = (cells[1] || '')
         .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\{\{\s*tree list(?:\/end)?\s*\}\}/gi, '')
         .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith('{{'));
-      const conflictTitle = cleanWikiText(conflictLines[0] || cells[1]);
+        .map((line) => cleanWikiText(line.replace(/^\s*\|+\s*/, '')))
+        .filter((line) => line && !/^[|!]+$/.test(line));
+      const conflictTitle = conflictLines[0] || '';
       if (!conflictTitle) continue;
 
       const locationNames = extractLocationNames(cells[3] || '');
