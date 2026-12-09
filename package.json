@@ -1,0 +1,24 @@
+{
+  "name": "3d-earth-viewer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A 3D Earth you can orbit, with countries, capitals, continents, oceans, and saved places.",
+  "scripts": {
+    "seed": "node server/seed.js",
+    "dev": "node server/seed.js && concurrently -k -n api,web -c cyan,magenta \"node --watch server/index.js\" \"vite --host 127.0.0.1\"",
+    "start": "node server/seed.js && node server/index.js",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "compression": "^1.8.1",
+    "express": "^4.21.2",
+    "three": "^0.171.0",
+    "three-globe": "^2.45.2",
+    "topojson-client": "^3.1.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "vite": "^6.0.6"
+  }
+}
