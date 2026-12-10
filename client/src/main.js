@@ -8,13 +8,39 @@ import {
   searchAll
 } from './api.js';
 import { createEarthScene } from './globe.js';
+import {
+  SOLAR_BODIES,
+  SOLAR_BODY_BY_ID,
+  distanceAU,
+  formatAU,
+  formatDistanceKm,
+  formatLightTime
+} from './solarData.js';
+import { createSolarSystemScene } from './solarSystem.js';
 
 const globeContainer = document.getElementById('globe-container');
+const solarContainer = document.getElementById('solar-container');
 const loadingOverlay = document.getElementById('loading-overlay');
+const modeEarthBtn = document.getElementById('mode-earth');
+const modeSolarBtn = document.getElementById('mode-solar');
+const searchWrap = document.getElementById('search-wrap');
 const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
 const btnPinMode = document.getElementById('btn-pin-mode');
 const btnResetView = document.getElementById('btn-reset-view');
+
+const earthControls = document.getElementById('earth-controls');
+const solarControls = document.getElementById('solar-controls');
+const auFromSelect = document.getElementById('au-from');
+const auToSelect = document.getElementById('au-to');
+const auSwapBtn = document.getElementById('au-swap');
+const auValueEl = document.getElementById('au-value');
+const auKmEl = document.getElementById('au-km');
+const auLightEl = document.getElementById('au-light');
+const solarDateEl = document.getElementById('solar-date');
+const solarBodyListEl = document.getElementById('solar-body-list');
+
+const statusHint = document.getElementById('status-hint');
 
 const inspector = document.getElementById('inspector');
 const inspectorBadge = document.getElementById('inspector-badge');
@@ -44,6 +70,9 @@ let conflictsByCountry = {};
 let pinMode = false;
 let searchTimer = null;
 let liveRequestId = 0;
+let activeMode = 'earth';
+let solarScene = null;
+let selectedSolarBodyId = null;
 
 function formatNumber(value) {
   if (value == null) return '—';
@@ -502,9 +531,270 @@ for (const [id, key] of layerToggles) {
 btnPinMode.addEventListener('click', () => setPinMode(!pinMode));
 btnResetView.addEventListener('click', () => {
   hideInspector();
-  earth.resetView();
+  selectedSolarBodyId = null;
+  if (activeMode === 'solar' && solarScene) {
+    solarScene.resetView();
+  } else {
+    earth.resetView();
+  }
 });
-inspectorClose.addEventListener('click', hideInspector);
+inspectorClose.addEventListener('click', () => {
+  selectedSolarBodyId = null;
+  hideInspector();
+});
+
+// Solar System mode & AU calculator
+function populateSolarSelectors() {
+  auFromSelect.innerHTML = '';
+  auToSelect.innerHTML = '';
+  for (const body of SOLAR_BODIES) {
+    const optA = document.createElement('option');
+    optA.value = body.id;
+    optA.textContent = body.name;
+    auFromSelect.appendChild(optA);
+
+    const optB = document.createElement('option');
+    optB.value = body.id;
+    optB.textContent = body.name;
+    auToSelect.appendChild(optB);
+  }
+  auFromSelect.value = 'earth';
+  auToSelect.value = 'sun';
+}
+
+function updateAuReadout(date, positionsAU) {
+  if (!positionsAU) return;
+  const fromId = auFromSelect.value;
+  const toId = auToSelect.value;
+  const posA = positionsAU[fromId];
+  const posB = positionsAU[toId];
+  if (posA && posB) {
+    const au = distanceAU(posA, posB);
+    auValueEl.textContent = formatAU(au);
+    auKmEl.textContent = formatDistanceKm(au);
+    auLightEl.textContent = `Light: ${formatLightTime(au)}`;
+  }
+
+  solarDateEl.textContent = `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+  // Update sidebar list Sun distances
+  for (const li of solarBodyListEl.children) {
+    const id = li.dataset.bodyId;
+    const auSpan = li.querySelector('.body-au');
+    if (id && auSpan && positionsAU[id]) {
+      const sunAu = distanceAU(positionsAU[id], positionsAU.sun);
+      auSpan.textContent = id === 'sun' ? 'Center' : formatAU(sunAu);
+    }
+  }
+
+  // Live-update open planet inspector AU table
+  if (activeMode === 'solar' && selectedSolarBodyId) {
+    const tableBody = document.getElementById('planet-au-tbody');
+    const sunCell = document.getElementById('planet-live-sun-au');
+    const earthCell = document.getElementById('planet-live-earth-au');
+    const selPos = positionsAU[selectedSolarBodyId];
+    if (selPos) {
+      if (sunCell) sunCell.textContent = formatAU(distanceAU(selPos, positionsAU.sun));
+      if (earthCell) earthCell.textContent = formatAU(distanceAU(selPos, positionsAU.earth));
+      if (tableBody) {
+        for (const row of tableBody.children) {
+          const otherId = row.dataset.otherId;
+          const otherPos = positionsAU[otherId];
+          if (!otherPos) continue;
+          const au = distanceAU(selPos, otherPos);
+          const auTd = row.querySelector('.col-au');
+          const ltTd = row.querySelector('.col-lt');
+          if (auTd) auTd.textContent = formatAU(au);
+          if (ltTd) ltTd.textContent = formatLightTime(au);
+        }
+      }
+    }
+  }
+}
+
+function renderSolarBodyList() {
+  solarBodyListEl.innerHTML = '';
+  for (const body of SOLAR_BODIES) {
+    const li = document.createElement('li');
+    li.dataset.bodyId = body.id;
+    li.innerHTML = `
+      <span class="body-name-wrap">
+        <span class="body-dot" style="background:${body.color}"></span>
+        <span>${escapeHtml(body.name)}</span>
+      </span>
+      <span class="body-au muted-note">${body.id === 'sun' ? 'Center' : `${body.meanAu.toFixed(3)} AU`}</span>
+    `;
+    li.addEventListener('click', () => inspectSolarBody(body.id));
+    solarBodyListEl.appendChild(li);
+  }
+}
+
+function inspectSolarBody(bodyId) {
+  const body = SOLAR_BODY_BY_ID.get(bodyId);
+  if (!body || !solarScene) return;
+  selectedSolarBodyId = bodyId;
+  solarScene.flyToBody(bodyId);
+
+  const { positionsAU } = solarScene.getState();
+  const selPos = positionsAU[bodyId];
+  const sunAu = distanceAU(selPos, positionsAU.sun);
+  const earthAu = distanceAU(selPos, positionsAU.earth);
+
+  const rowsHtml = SOLAR_BODIES.filter((b) => b.id !== bodyId)
+    .map((other) => {
+      const au = distanceAU(selPos, positionsAU[other.id]);
+      return `
+        <tr data-other-id="${escapeHtml(other.id)}" title="Click to measure ${escapeHtml(body.name)} ↔ ${escapeHtml(other.name)}">
+          <td><span class="body-name-wrap"><span class="body-dot" style="background:${other.color}"></span>${escapeHtml(other.name)}</span></td>
+          <td class="col-au">${formatAU(au)}</td>
+          <td class="col-lt">${formatLightTime(au)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const earthJumpBtn =
+    bodyId === 'earth'
+      ? '<button id="btn-open-earth-3d" class="btn btn-primary" type="button">Explore Earth Countries in 3D</button>'
+      : '';
+
+  showInspector(
+    body.type,
+    body.name,
+    `
+      <p class="summary-text">${escapeHtml(body.summary)}</p>
+      ${earthJumpBtn}
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">Live Dist. to Sun</span>
+          <span class="meta-value" id="planet-live-sun-au">${formatAU(sunAu)}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Live Dist. to Earth</span>
+          <span class="meta-value" id="planet-live-earth-au">${formatAU(earthAu)}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Mean Orbit (AU)</span>
+          <span class="meta-value">${body.meanAu ? `${body.meanAu} AU` : 'Center'}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Diameter</span>
+          <span class="meta-value">${formatNumber(body.diameterKm)} km</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Orbital Period</span>
+          <span class="meta-value">${body.orbitalPeriodDays ? `${formatNumber(Math.round(body.orbitalPeriodDays))} days` : '—'}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Moons · Avg Temp</span>
+          <span class="meta-value">${body.moons} · ${body.avgTempC}°C</span>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-card-title">
+          <span>Planet-to-Planet Distance (Live AU)</span>
+        </div>
+        <p class="muted-note">Click any row to draw its 3D AU beam.</p>
+        <table class="au-table">
+          <thead>
+            <tr>
+              <th>Body</th>
+              <th>Distance</th>
+              <th>Light Time</th>
+            </tr>
+          </thead>
+          <tbody id="planet-au-tbody">${rowsHtml}</tbody>
+        </table>
+      </div>
+    `
+  );
+
+  document.getElementById('btn-open-earth-3d')?.addEventListener('click', () => setMode('earth'));
+
+  document.getElementById('planet-au-tbody')?.addEventListener('click', (event) => {
+    const tr = event.target.closest('tr[data-other-id]');
+    if (!tr) return;
+    auFromSelect.value = bodyId;
+    auToSelect.value = tr.dataset.otherId;
+    syncMeasurePair();
+  });
+}
+
+function syncMeasurePair() {
+  if (!solarScene) return;
+  solarScene.setMeasurePair(auFromSelect.value, auToSelect.value);
+  const { date, positionsAU } = solarScene.getState();
+  updateAuReadout(date, positionsAU);
+}
+
+function ensureSolarScene() {
+  if (solarScene) return solarScene;
+  populateSolarSelectors();
+  renderSolarBodyList();
+  solarScene = createSolarSystemScene(solarContainer, {
+    onSelectBody(bodyId) {
+      inspectSolarBody(bodyId);
+    },
+    onPositionsUpdate(date, positionsAU) {
+      updateAuReadout(date, positionsAU);
+    }
+  });
+  syncMeasurePair();
+  return solarScene;
+}
+
+function setMode(mode) {
+  if (activeMode === mode) return;
+  activeMode = mode;
+  hideInspector();
+  selectedSolarBodyId = null;
+
+  const isSolar = mode === 'solar';
+  modeEarthBtn.classList.toggle('active', !isSolar);
+  modeSolarBtn.classList.toggle('active', isSolar);
+  globeContainer.classList.toggle('hidden', isSolar);
+  solarContainer.classList.toggle('hidden', !isSolar);
+  earthControls.classList.toggle('hidden', isSolar);
+  solarControls.classList.toggle('hidden', !isSolar);
+  searchWrap.classList.toggle('hidden', isSolar);
+  btnPinMode.classList.toggle('hidden', isSolar);
+
+  if (isSolar) {
+    setPinMode(false);
+    earth.setActive(false);
+    const s = ensureSolarScene();
+    s.setActive(true);
+    statusHint.textContent = 'Drag to orbit · Scroll to zoom · Click any planet or Sun for live AU distances';
+    statusCoords.textContent = '1 AU = 149.6M km';
+  } else {
+    if (solarScene) solarScene.setActive(false);
+    earth.setActive(true);
+    statusHint.textContent = 'Drag to orbit · Scroll to zoom · Click a country to inspect';
+    statusCoords.textContent = 'Lat — · Lng —';
+  }
+}
+
+modeEarthBtn.addEventListener('click', () => setMode('earth'));
+modeSolarBtn.addEventListener('click', () => setMode('solar'));
+auFromSelect.addEventListener('change', syncMeasurePair);
+auToSelect.addEventListener('change', syncMeasurePair);
+auSwapBtn.addEventListener('click', () => {
+  const prev = auFromSelect.value;
+  auFromSelect.value = auToSelect.value;
+  auToSelect.value = prev;
+  syncMeasurePair();
+});
+
+solarControls.querySelector('.speed-row')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-speed]');
+  if (!btn || !solarScene) return;
+  for (const el of solarControls.querySelectorAll('.speed-row .chip')) {
+    el.classList.toggle('active', el === btn);
+  }
+  const raw = btn.dataset.speed;
+  solarScene.setSpeed(raw === 'live' ? null : Number(raw));
+});
 placeModalClose.addEventListener('click', closePlaceModal);
 placeCancel.addEventListener('click', closePlaceModal);
 
