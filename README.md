@@ -9,6 +9,7 @@ Interactive 3D Earth globe with countries, borders, capitals, continents, oceans
 ## Run Locally
 
 ```bash
+git pull origin agent-branch
 npm install
 npm run dev
 ```
