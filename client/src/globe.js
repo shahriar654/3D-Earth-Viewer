@@ -16,7 +16,7 @@ function latLngToVec3(globe, lat, lng, altitude = 0) {
   return new THREE.Vector3(x, y, z);
 }
 
-function buildBorderLines(globe, countries) {
+function buildBorderLines(globe, countries, { color = 0xc8e0ff, opacity = 0.42, altitude = 0.004 } = {}) {
   const positions = [];
 
   function pushRing(ring) {
@@ -24,8 +24,8 @@ function buildBorderLines(globe, countries) {
     for (let i = 0; i < ring.length - 1; i += 1) {
       const [lng1, lat1] = ring[i];
       const [lng2, lat2] = ring[i + 1];
-      const a = globe.getCoords(lat1, lng1, 0.004);
-      const b = globe.getCoords(lat2, lng2, 0.004);
+      const a = globe.getCoords(lat1, lng1, altitude);
+      const b = globe.getCoords(lat2, lng2, altitude);
       positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
     }
   }
@@ -45,11 +45,40 @@ function buildBorderLines(globe, countries) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   const material = new THREE.LineBasicMaterial({
-    color: 0xc8e0ff,
+    color,
     transparent: true,
-    opacity: 0.42
+    opacity,
+    depthWrite: false
   });
   return new THREE.LineSegments(geometry, material);
+}
+
+function buildCoordinateGuides(globe) {
+  const group = new THREE.Group();
+  const makeLine = (coordinates, color, opacity) => {
+    const points = coordinates.map(([lat, lng]) => {
+      const { x, y, z } = globe.getCoords(lat, lng, 0.03);
+      return new THREE.Vector3(x, y, z);
+    });
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthWrite: false
+    }));
+    group.add(line);
+  };
+
+  const equator = [];
+  for (let lng = -180; lng < 180; lng += 2) equator.push([0, lng]);
+  makeLine(equator, 0xffd166, 0.95);
+
+  const primeMeridian = [];
+  for (let lat = -90; lat <= 90; lat += 2) primeMeridian.push([lat, 0]);
+  for (let lat = 90; lat >= -90; lat -= 2) primeMeridian.push([lat, 180]);
+  makeLine(primeMeridian, 0x67e8f9, 0.72);
+  return group;
 }
 
 function createTextSprite(text, { color = '#e8f0ff', fontSize = 26, scale = 12 } = {}) {
@@ -180,7 +209,7 @@ export function createEarthScene(container, callbacks = {}) {
     .showAtmosphere(true)
     .atmosphereColor('#4da3ff')
     .atmosphereAltitude(0.15)
-    .showGraticules(false)
+    .showGraticules(true)
     .pointsMerge(true)
     .pointsTransitionDuration(0)
     .polygonsTransitionDuration(0)
@@ -208,6 +237,7 @@ export function createEarthScene(container, callbacks = {}) {
     waters: [],
     continents: [],
     places: [],
+    selectedContinent: null,
     conflictsByCountry: {},
     selectedCca3: null,
     layers: {
@@ -217,17 +247,43 @@ export function createEarthScene(container, callbacks = {}) {
       waters: true,
       continents: true,
       places: true,
-      graticules: false,
+      graticules: true,
       autoRotate: false
     }
   };
 
   let flyAnimation = null;
+  let continentBorderLines = null;
+  const coordinateGuides = buildCoordinateGuides(globe);
+  globe.add(coordinateGuides);
 
   function refreshBorders() {
     if (borderLines) {
       borderLines.visible = state.layers.borders;
     }
+    if (continentBorderLines) {
+      continentBorderLines.visible = state.layers.borders && Boolean(state.selectedContinent);
+    }
+  }
+
+  function refreshContinentBorders() {
+    if (continentBorderLines) {
+      globe.remove(continentBorderLines);
+      continentBorderLines.geometry.dispose();
+      continentBorderLines.material.dispose();
+      continentBorderLines = null;
+    }
+    if (!state.selectedContinent) return;
+    const continentCountries = state.countries.filter(
+      (country) => country.continent === state.selectedContinent && country.geometry
+    );
+    continentBorderLines = buildBorderLines(globe, continentCountries, {
+      color: 0x62efff,
+      opacity: 0.98,
+      altitude: 0.012
+    });
+    continentBorderLines.visible = state.layers.borders;
+    globe.add(continentBorderLines);
   }
 
   function refreshSelectedPolygon() {
@@ -341,6 +397,12 @@ export function createEarthScene(container, callbacks = {}) {
         );
       }
     }
+
+    if (state.layers.graticules) {
+      addLabel(0, 0, 'EQUATOR · 0° LAT', { color: '#ffe29a', fontSize: 18, scale: 5.2 }, 0.045, 'coordinate');
+      addLabel(86, 0, 'N · 90°', { color: '#a5f3fc', fontSize: 19, scale: 5.2 }, 0.04, 'coordinate');
+      addLabel(-86, 0, 'S · 90°', { color: '#a5f3fc', fontSize: 19, scale: 5.2 }, 0.04, 'coordinate');
+    }
   }
 
   function rebuildCountryLabelEntries() {
@@ -430,6 +492,7 @@ export function createEarthScene(container, callbacks = {}) {
     borderLines.visible = state.layers.borders;
     globe.add(borderLines);
 
+    refreshContinentBorders();
     rebuildCountryLabelEntries();
     refreshSelectedPolygon();
     refreshPoints();
@@ -453,8 +516,18 @@ export function createEarthScene(container, callbacks = {}) {
 
   function setSelectedCountry(cca3) {
     state.selectedCca3 = cca3 || null;
+    state.selectedContinent = null;
+    refreshContinentBorders();
     refreshSelectedPolygon();
     refreshPoints();
+    requestRender();
+  }
+
+  function setSelectedContinent(name) {
+    state.selectedContinent = name || null;
+    state.selectedCca3 = null;
+    refreshContinentBorders();
+    refreshSelectedPolygon();
     requestRender();
   }
 
@@ -462,8 +535,11 @@ export function createEarthScene(container, callbacks = {}) {
     state.layers[key] = Boolean(value);
     if (key === 'borders') refreshBorders();
     if (key === 'capitals' || key === 'places') refreshPoints();
-    if (key === 'waters' || key === 'continents' || key === 'places') refreshLabels();
-    if (key === 'graticules') globe.showGraticules(state.layers.graticules);
+    if (key === 'waters' || key === 'continents' || key === 'places' || key === 'graticules') refreshLabels();
+    if (key === 'graticules') {
+      globe.showGraticules(state.layers.graticules);
+      coordinateGuides.visible = state.layers.graticules;
+    }
     if (key === 'autoRotate') controls.autoRotate = state.layers.autoRotate;
     requestRender();
   }
@@ -639,6 +715,7 @@ export function createEarthScene(container, callbacks = {}) {
     setConflicts,
     setPlaces,
     setSelectedCountry,
+    setSelectedContinent,
     setLayer,
     flyTo,
     resetView,
@@ -650,6 +727,14 @@ export function createEarthScene(container, callbacks = {}) {
       if (borderLines) {
         borderLines.geometry.dispose();
         borderLines.material.dispose();
+      }
+      if (continentBorderLines) {
+        continentBorderLines.geometry.dispose();
+        continentBorderLines.material.dispose();
+      }
+      for (const line of coordinateGuides.children) {
+        line.geometry.dispose();
+        line.material.dispose();
       }
       controls.dispose();
       renderer.dispose();

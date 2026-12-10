@@ -367,6 +367,7 @@ function inspectWater(water) {
 function inspectContinent(continent) {
   liveRequestId += 1;
   earth.setSelectedCountry(null);
+  earth.setSelectedContinent(continent.name);
   // Fly in close enough that country names appear in 3D
   earth.flyTo(continent.lat, continent.lng, 185);
   const countriesInContinent = globeData.countries.filter((c) => c.continent === continent.name);
