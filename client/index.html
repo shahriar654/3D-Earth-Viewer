@@ -9,6 +9,7 @@
   <body>
     <div id="app">
       <div id="globe-container" aria-label="Interactive 3D Earth"></div>
+      <div id="solar-container" class="hidden" aria-label="Interactive 3D Solar System"></div>
 
       <header class="top-bar panel">
         <div class="brand">
@@ -16,7 +17,12 @@
           <h1>3D Earth Viewer</h1>
         </div>
 
-        <div class="search-wrap">
+        <div class="mode-switch" role="tablist" aria-label="View mode">
+          <button id="mode-earth" class="mode-btn active" type="button">Earth 3D</button>
+          <button id="mode-solar" class="mode-btn" type="button">Solar System (AU)</button>
+        </div>
+
+        <div id="search-wrap" class="search-wrap">
           <input
             id="search-input"
             type="search"
@@ -36,7 +42,7 @@
         </div>
       </header>
 
-      <aside class="controls panel">
+      <aside id="earth-controls" class="controls panel">
         <h2>Layers</h2>
         <label class="toggle">
           <input id="toggle-borders" type="checkbox" checked />
@@ -83,6 +89,41 @@
           <span id="places-count" class="badge">0</span>
         </div>
         <ul id="places-list" class="places-list"></ul>
+      </aside>
+
+      <aside id="solar-controls" class="controls solar-controls panel hidden">
+        <h2>AU Distance Checker</h2>
+        <div class="au-pair-row">
+          <select id="au-from" class="select-input" aria-label="From body"></select>
+          <button id="au-swap" class="btn btn-icon" type="button" title="Swap bodies">&#8644;</button>
+          <select id="au-to" class="select-input" aria-label="To body"></select>
+        </div>
+
+        <div class="au-readout">
+          <div id="au-value" class="au-value">— AU</div>
+          <div class="au-sub-row">
+            <span id="au-km">— km</span>
+            <span id="au-light">Light: —</span>
+          </div>
+          <span class="muted-note">1 AU = 149,597,871 km</span>
+        </div>
+
+        <div class="divider"></div>
+
+        <h2>Orbital Time</h2>
+        <div id="solar-date" class="solar-date">Live UTC</div>
+        <div class="speed-row">
+          <button class="chip active" type="button" data-speed="live">Live</button>
+          <button class="chip" type="button" data-speed="0">Pause</button>
+          <button class="chip" type="button" data-speed="1">1d/s</button>
+          <button class="chip" type="button" data-speed="15">15d/s</button>
+          <button class="chip" type="button" data-speed="60">60d/s</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <h2>Sun &amp; Planets</h2>
+        <ul id="solar-body-list" class="solar-body-list"></ul>
       </aside>
 
       <aside id="inspector" class="inspector panel hidden">

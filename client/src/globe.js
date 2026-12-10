@@ -576,8 +576,10 @@ export function createEarthScene(container, callbacks = {}) {
 
   const camDir = new THREE.Vector3();
   let rafId = 0;
+  let active = true;
 
   function animate(now) {
+    if (!active) return;
     rafId = requestAnimationFrame(animate);
 
     if (pendingMoveEvent) {
@@ -619,7 +621,20 @@ export function createEarthScene(container, callbacks = {}) {
   }
   rafId = requestAnimationFrame(animate);
 
+  function setActive(isActive) {
+    if (active === isActive) return;
+    active = isActive;
+    if (active) {
+      onResize();
+      requestRender();
+      rafId = requestAnimationFrame(animate);
+    } else {
+      cancelAnimationFrame(rafId);
+    }
+  }
+
   return {
+    setActive,
     setData,
     setConflicts,
     setPlaces,
