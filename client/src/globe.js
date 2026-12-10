@@ -5,6 +5,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 const DEFAULT_CAMERA_DISTANCE = 320;
 const GLOBE_RADIUS = 100;
 
+// Camera distance thresholds for zoom-aware 3D labels
+const COUNTRY_ZOOM_TIER1 = 245; // Large/major countries appear
+const COUNTRY_ZOOM_TIER2 = 205; // Medium countries appear
+const COUNTRY_ZOOM_TIER3 = 172; // All countries & small territories appear
+const CONTINENT_HIDE_DISTANCE = 190; // Hide continent labels when zoomed into countries
+
 function latLngToVec3(globe, lat, lng, altitude = 0) {
   const { x, y, z } = globe.getCoords(lat, lng, altitude);
   return new THREE.Vector3(x, y, z);
@@ -62,7 +68,7 @@ function createTextSprite(text, { color = '#e8f0ff', fontSize = 26, scale = 12 }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(4, 8, 20, 0.85)';
+  ctx.strokeStyle = 'rgba(4, 8, 20, 0.9)';
   ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
   ctx.fillStyle = color;
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -79,6 +85,8 @@ function createTextSprite(text, { color = '#e8f0ff', fontSize = 26, scale = 12 }
 
   const sprite = new THREE.Sprite(material);
   const aspect = canvas.width / canvas.height;
+  sprite.userData.baseScale = scale;
+  sprite.userData.aspect = aspect;
   sprite.scale.set(scale * aspect, scale, 1);
   return sprite;
 }
@@ -90,6 +98,21 @@ function disposeGroup(group) {
     if (child.material) child.material.dispose();
     if (child.geometry) child.geometry.dispose();
   }
+}
+
+function countryZoomTier(country) {
+  const area = Number(country.area || 0);
+  const pop = Number(country.population || 0);
+  if (area >= 450000 || pop >= 35000000) return 1;
+  if (area >= 50000 || pop >= 5000000) return 2;
+  return 3;
+}
+
+function countryLabelColor(conflictInfo) {
+  if (!conflictInfo) return '#f1f5f9';
+  if (conflictInfo.severity === 'major_war') return '#fca5a5';
+  if (conflictInfo.severity === 'minor_war') return '#fdba74';
+  return '#fde68a';
 }
 
 export function createEarthScene(container, callbacks = {}) {
@@ -117,7 +140,7 @@ export function createEarthScene(container, callbacks = {}) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
-  controls.minDistance = 128;
+  controls.minDistance = 122;
   controls.maxDistance = 650;
   controls.rotateSpeed = 0.7;
   controls.zoomSpeed = 0.9;
@@ -173,16 +196,23 @@ export function createEarthScene(container, callbacks = {}) {
   // Custom lightweight layers attached to the globe
   let borderLines = null;
   const labelGroup = new THREE.Group();
+  const countryLabelGroup = new THREE.Group();
   globe.add(labelGroup);
+  globe.add(countryLabelGroup);
+
+  // Metadata records for lazy 3D country labels
+  let countryLabelEntries = [];
 
   const state = {
     countries: [],
     waters: [],
     continents: [],
     places: [],
+    conflictsByCountry: {},
     selectedCca3: null,
     layers: {
       borders: true,
+      countryNames: true,
       capitals: true,
       waters: true,
       continents: true,
@@ -219,12 +249,19 @@ export function createEarthScene(container, callbacks = {}) {
     if (state.layers.capitals) {
       for (const c of state.countries) {
         if (c.capitalLat != null && c.capitalLng != null) {
+          const conflict = state.conflictsByCountry[c.cca3];
+          const isSelected = c.cca3 === state.selectedCca3;
+          let color = '#38bdf8';
+          if (isSelected) color = '#fde047';
+          else if (conflict?.severity === 'major_war') color = '#ef4444';
+          else if (conflict?.severity === 'minor_war') color = '#f97316';
+
           points.push({
             lat: c.capitalLat,
             lng: c.capitalLng,
-            color: c.cca3 === state.selectedCca3 ? '#fde047' : '#38bdf8',
-            altitude: c.cca3 === state.selectedCca3 ? 0.04 : 0.012,
-            radius: c.cca3 === state.selectedCca3 ? 0.42 : 0.22
+            color,
+            altitude: isSelected ? 0.04 : conflict ? 0.022 : 0.012,
+            radius: isSelected ? 0.42 : conflict ? 0.3 : 0.22
           });
         }
       }
@@ -253,11 +290,12 @@ export function createEarthScene(container, callbacks = {}) {
   function refreshLabels() {
     disposeGroup(labelGroup);
 
-    const addLabel = (lat, lng, text, style, altitude) => {
+    const addLabel = (lat, lng, text, style, altitude, kind) => {
       const sprite = createTextSprite(text, style);
       const pos = latLngToVec3(globe, lat, lng, altitude);
       sprite.position.copy(pos);
       sprite.userData.normal = pos.clone().normalize();
+      sprite.userData.kind = kind;
       labelGroup.add(sprite);
     };
 
@@ -268,7 +306,8 @@ export function createEarthScene(container, callbacks = {}) {
           cont.lng,
           cont.name.toUpperCase(),
           { color: '#fff3c4', fontSize: 28, scale: 8.5 },
-          0.025
+          0.025,
+          'continent'
         );
       }
     }
@@ -284,7 +323,8 @@ export function createEarthScene(container, callbacks = {}) {
             fontSize: w.kind === 'ocean' ? 24 : 18,
             scale: w.kind === 'ocean' ? 6.8 : 4.4
           },
-          0.02
+          0.02,
+          'water'
         );
       }
     }
@@ -296,9 +336,82 @@ export function createEarthScene(container, callbacks = {}) {
           p.lng,
           p.name,
           { color: '#fda4af', fontSize: 22, scale: 5.5 },
-          0.06
+          0.06,
+          'place'
         );
       }
+    }
+  }
+
+  function rebuildCountryLabelEntries() {
+    disposeGroup(countryLabelGroup);
+    countryLabelEntries = [];
+
+    for (const country of state.countries) {
+      const lat = country.lat ?? country.capitalLat;
+      const lng = country.lng ?? country.capitalLng;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+      const pos = latLngToVec3(globe, lat, lng, 0.022);
+      countryLabelEntries.push({
+        country,
+        pos,
+        normal: pos.clone().normalize(),
+        tier: countryZoomTier(country),
+        sprite: null
+      });
+    }
+  }
+
+  function ensureCountrySprite(entry) {
+    if (entry.sprite) return entry.sprite;
+    const conflict = state.conflictsByCountry[entry.country.cca3];
+    const text = conflict ? `⚠ ${entry.country.name}` : entry.country.name;
+    const sprite = createTextSprite(text, {
+      color: countryLabelColor(conflict),
+      fontSize: entry.tier === 1 ? 24 : 20,
+      scale: entry.tier === 1 ? 5.2 : entry.tier === 2 ? 4.3 : 3.6
+    });
+    sprite.position.copy(entry.pos);
+    sprite.visible = false;
+    countryLabelGroup.add(sprite);
+    entry.sprite = sprite;
+    return sprite;
+  }
+
+  function updateZoomLabels(camDir, camDistance) {
+    // Update continents / waters / places visibility
+    for (const sprite of labelGroup.children) {
+      const facing = sprite.userData.normal.dot(camDir) > 0.15;
+      if (sprite.userData.kind === 'continent' && state.layers.countryNames) {
+        sprite.visible = facing && camDistance >= CONTINENT_HIDE_DISTANCE;
+      } else {
+        sprite.visible = facing;
+      }
+    }
+
+    // Zoom-aware 3D country labels: completely hidden when zoomed out
+    const showCountries = state.layers.countryNames && camDistance <= COUNTRY_ZOOM_TIER1;
+    countryLabelGroup.visible = showCountries;
+    if (!showCountries) return;
+
+    const maxTier =
+      camDistance <= COUNTRY_ZOOM_TIER3 ? 3 : camDistance <= COUNTRY_ZOOM_TIER2 ? 2 : 1;
+    // Scale sprites proportionally to zoom distance so they stay crisp & readable
+    const scaleFactor = THREE.MathUtils.clamp((camDistance - 95) / 145, 0.28, 1.0);
+    // Tighter hemisphere cone when zoomed in closely so only on-screen region is visible
+    const minDot = camDistance <= COUNTRY_ZOOM_TIER3 ? 0.55 : camDistance <= COUNTRY_ZOOM_TIER2 ? 0.42 : 0.3;
+
+    for (const entry of countryLabelEntries) {
+      const shouldShow = entry.tier <= maxTier && entry.normal.dot(camDir) > minDot;
+      if (!shouldShow) {
+        if (entry.sprite) entry.sprite.visible = false;
+        continue;
+      }
+      const sprite = ensureCountrySprite(entry);
+      sprite.visible = true;
+      const s = sprite.userData.baseScale * scaleFactor;
+      sprite.scale.set(s * sprite.userData.aspect, s, 1);
     }
   }
 
@@ -317,9 +430,17 @@ export function createEarthScene(container, callbacks = {}) {
     borderLines.visible = state.layers.borders;
     globe.add(borderLines);
 
+    rebuildCountryLabelEntries();
     refreshSelectedPolygon();
     refreshPoints();
     refreshLabels();
+    requestRender();
+  }
+
+  function setConflicts(byCountry) {
+    state.conflictsByCountry = byCountry || {};
+    rebuildCountryLabelEntries();
+    refreshPoints();
     requestRender();
   }
 
@@ -394,7 +515,21 @@ export function createEarthScene(container, callbacks = {}) {
         return country;
       }
     }
-    return null;
+    // Fallback: tight radius for capital pins near simplified borders, wider for small islands without polygons
+    let nearest = null;
+    let bestDist = Infinity;
+    for (const country of state.countries) {
+      const cLat = country.capitalLat ?? country.lat;
+      const cLng = country.capitalLng ?? country.lng;
+      if (!Number.isFinite(cLat) || !Number.isFinite(cLng)) continue;
+      const maxDist = country.geometry ? 0.45 : 2.2;
+      const d = Math.hypot(cLat - lat, cLng - lng);
+      if (d <= maxDist && d < bestDist) {
+        bestDist = d;
+        nearest = country;
+      }
+    }
+    return nearest;
   }
 
   renderer.domElement.addEventListener('pointerdown', (event) => {
@@ -476,13 +611,9 @@ export function createEarthScene(container, callbacks = {}) {
     }
     needsRender = false;
 
-    // Hide labels on the far side of Earth
-    if (labelGroup.children.length) {
-      camDir.copy(camera.position).normalize();
-      for (const sprite of labelGroup.children) {
-        sprite.visible = sprite.userData.normal.dot(camDir) > 0.15;
-      }
-    }
+    const camDistance = camera.position.length();
+    camDir.copy(camera.position).normalize();
+    updateZoomLabels(camDir, camDistance);
 
     renderer.render(scene, camera);
   }
@@ -490,6 +621,7 @@ export function createEarthScene(container, callbacks = {}) {
 
   return {
     setData,
+    setConflicts,
     setPlaces,
     setSelectedCountry,
     setLayer,
@@ -499,6 +631,7 @@ export function createEarthScene(container, callbacks = {}) {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       disposeGroup(labelGroup);
+      disposeGroup(countryLabelGroup);
       if (borderLines) {
         borderLines.geometry.dispose();
         borderLines.material.dispose();

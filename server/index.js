@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import express from 'express';
 import { continentDto, countryDto, openDb, placeDto, waterDto } from './db.js';
+import { fetchOngoingConflicts, getCountryLiveInfo } from './live.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
@@ -106,6 +107,39 @@ app.get('/api/countries/:cca3', (req, res) => {
     return;
   }
   res.json(countryDto(row, true));
+});
+
+app.get('/api/countries/:cca3/live', async (req, res, next) => {
+  try {
+    const row = db.prepare('SELECT * FROM countries WHERE cca3 = ?').get(req.params.cca3.toUpperCase());
+    if (!row) {
+      res.status(404).json({ error: 'Country not found.' });
+      return;
+    }
+    const allCountries = db.prepare('SELECT cca3, name, official_name FROM countries').all().map((c) => ({
+      cca3: c.cca3,
+      name: c.name,
+      officialName: c.official_name
+    }));
+    const live = await getCountryLiveInfo(countryDto(row), allCountries);
+    res.json(live);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/conflicts', async (_req, res, next) => {
+  try {
+    const allCountries = db.prepare('SELECT cca3, name, official_name FROM countries').all().map((c) => ({
+      cca3: c.cca3,
+      name: c.name,
+      officialName: c.official_name
+    }));
+    const conflicts = await fetchOngoingConflicts(allCountries);
+    res.json(conflicts);
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/api/places', (_req, res) => {
