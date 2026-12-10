@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import express from 'express';
+import { getBangladeshAdminData } from './bangladesh.js';
 import { continentDto, countryDto, openDb, placeDto, waterDto } from './db.js';
 import { fetchOngoingConflicts, getCountryLiveInfo } from './live.js';
 
@@ -39,6 +40,15 @@ app.use(express.json({ limit: '32kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+app.get('/api/bangladesh/admin', (_req, res, next) => {
+  try {
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.json(getBangladeshAdminData());
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/api/stats', (_req, res) => {

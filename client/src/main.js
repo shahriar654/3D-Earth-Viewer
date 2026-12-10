@@ -1,4 +1,5 @@
 import {
+  getBangladeshAdmin,
   createPlace,
   deletePlace,
   getConflicts,
@@ -28,6 +29,9 @@ const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
 const btnPinMode = document.getElementById('btn-pin-mode');
 const btnResetView = document.getElementById('btn-reset-view');
+const bangladeshStatus = document.getElementById('bangladesh-layer-status');
+const bangladeshExploreBtn = document.getElementById('btn-explore-bangladesh');
+const bangladeshDivisionSelect = document.getElementById('bangladesh-division-select');
 
 const earthControls = document.getElementById('earth-controls');
 const solarControls = document.getElementById('solar-controls');
@@ -73,6 +77,8 @@ let liveRequestId = 0;
 let activeMode = 'earth';
 let solarScene = null;
 let selectedSolarBodyId = null;
+let bangladeshData = null;
+let bangladeshLoadPromise = null;
 
 function formatNumber(value) {
   if (value == null) return '—';
@@ -87,6 +93,113 @@ function formatCoord(value, pos, neg) {
 function formatLocalTime(isoLike) {
   if (!isoLike) return '—';
   return isoLike.replace('T', ' ');
+}
+
+function allBangladeshFeatures() {
+  return bangladeshData ? Object.values(bangladeshData.levels).flatMap((level) => level.features) : [];
+}
+
+function findBangladeshFeature(id) {
+  return allBangladeshFeatures().find((feature) => feature.properties.id === id);
+}
+
+function ensureBangladeshAdmin() {
+  if (bangladeshData) return Promise.resolve(bangladeshData);
+  if (bangladeshLoadPromise) return bangladeshLoadPromise;
+  if (bangladeshStatus) bangladeshStatus.textContent = 'Loading';
+  bangladeshLoadPromise = getBangladeshAdmin()
+    .then((data) => {
+      bangladeshData = data;
+      earth.setBangladeshAdmin(data);
+      if (bangladeshStatus) bangladeshStatus.textContent = `${data.levels.divisions.count} · ${data.levels.districts.count} · ${data.levels.upazilas.count}`;
+      const slot = document.getElementById('bangladesh-admin-slot');
+      if (slot) slot.innerHTML = renderBangladeshOverview(data);
+      return data;
+    })
+    .catch((error) => {
+      if (bangladeshStatus) bangladeshStatus.textContent = 'Retry';
+      bangladeshLoadPromise = null;
+      throw error;
+    });
+  return bangladeshLoadPromise;
+}
+
+function renderBangladeshOverview(data = bangladeshData) {
+  if (!data) return '<div class="section-card"><p class="muted-note">Loading Bangladesh boundary data…</p></div>';
+  const divisions = data.levels.divisions.features;
+  const source = data.source;
+  const mappedCounts = `${data.levels.divisions.count} · ${data.levels.districts.count} · ${data.levels.upazilas.count}`;
+  return `
+    <div class="section-card bd-overview-card">
+      <div class="section-card-title"><span>Bangladesh at a glance</span><span class="pill pill-ok">National</span></div>
+      <div class="meta-grid">
+        <div class="meta-item"><span class="meta-label">Adjusted population · 2022</span><span class="meta-value">${formatNumber(source.censusPopulation2022Adjusted)}</span></div>
+        <div class="meta-item"><span class="meta-label">Mapped units</span><span class="meta-value">${mappedCounts}</span></div>
+      </div>
+      <p class="muted-note">${escapeHtml(source.censusPopulationNote)} The 544 ADM3 features describe this boundary dataset, not an agreed current official upazila total.</p>
+      <div class="section-card-title"><span>Divisions · choose one to explore</span></div>
+      <div class="admin-unit-list">
+        ${divisions.map((feature) => `<button class="admin-unit-chip" type="button" data-admin-id="${escapeHtml(feature.properties.id)}">${escapeHtml(feature.properties.name)} <span>${feature.properties.childrenCount} districts</span></button>`).join('')}
+      </div>
+      <details class="admin-source-details">
+        <summary>Boundary and census sources</summary>
+        <p class="muted-note">${escapeHtml(source.title)}; division geometry is 2015 and district / ADM3 geometry is 2020. Mapped areas are calculated from simplified boundaries and are approximate.</p>
+        <p class="muted-note">ADM1 is CC0; ADM2 and ADM3 are CC BY 3.0 IGO. Credit geoBoundaries and the BBS / OCHA lineage for district and ADM3 data.</p>
+        <a class="link-subtle" href="${escapeHtml(source.datasetUrl)}" target="_blank" rel="noopener noreferrer">Boundary dataset and attribution ↗</a>
+        <a class="link-subtle" href="${escapeHtml(source.censusUrl)}" target="_blank" rel="noopener noreferrer">BBS Census 2022 publications ↗</a>
+        <a class="link-subtle" href="${escapeHtml(source.upazilaCensusUrl)}" target="_blank" rel="noopener noreferrer">BBS Yearbook 2025 · Upazila table 2.05 ↗</a>
+      </details>
+    </div>
+  `;
+}
+
+function inspectBangladeshFeature(feature) {
+  if (!feature) return;
+  liveRequestId += 1;
+  const p = feature.properties;
+  earth.setSelectedAdmin(feature);
+  const distance = p.level === 1 ? 190 : p.level === 2 ? 145 : 125;
+  earth.flyTo(p.lat, p.lng, distance);
+  const parent = p.parentId ? findBangladeshFeature(p.parentId) : null;
+  const division = p.level === 1 ? feature : p.level === 2 ? parent : findBangladeshFeature(parent?.properties.parentId);
+  const children = p.level === 1
+    ? bangladeshData.levels.districts.features.filter((item) => item.properties.parentId === p.id)
+    : p.level === 2
+      ? bangladeshData.levels.upazilas.features.filter((item) => item.properties.parentId === p.id)
+      : [];
+  const parentTrail = [division, p.level === 3 ? parent : null].filter((item) => item && item.properties.id !== p.id);
+  const breadcrumbs = parentTrail.length ? `
+    <div class="admin-breadcrumbs">
+      ${parentTrail.map((item) => `<button class="chip" type="button" data-admin-id="${escapeHtml(item.properties.id)}">${escapeHtml(item.properties.name)}</button>`).join('<span>›</span>')}
+      <span>› ${escapeHtml(p.name)}</span>
+    </div>` : '';
+  const childTitle = p.level === 1 ? 'Districts' : 'Upazilas / metropolitan thanas';
+  const childrenMarkup = children.length ? `
+    <div class="section-card">
+      <div class="section-card-title"><span>${childTitle} (${children.length})</span></div>
+      <div class="admin-unit-list">
+        ${children.map((item) => `<button class="admin-unit-chip" type="button" data-admin-id="${escapeHtml(item.properties.id)}">${escapeHtml(item.properties.name)}${item.properties.childrenCount ? `<span>${item.properties.childrenCount} units</span>` : ''}</button>`).join('')}
+      </div>
+    </div>` : '';
+  const censusLink = bangladeshData.source.upazilaCensusUrl;
+  showInspector(
+    p.levelLabel,
+    p.name,
+    `
+      ${breadcrumbs}
+      <div class="meta-grid">
+        <div class="meta-item"><span class="meta-label">Mapped area · approx.</span><span class="meta-value">${Number(p.areaKm2).toLocaleString(undefined, { maximumFractionDigits: 1 })} km²</span></div>
+        <div class="meta-item"><span class="meta-label">Boundary vintage</span><span class="meta-value">${p.sourceYear}</span></div>
+        <div class="meta-item"><span class="meta-label">Approx. latitude</span><span class="meta-value">${formatCoord(p.lat, 'N', 'S')}</span></div>
+        <div class="meta-item"><span class="meta-label">Approx. longitude</span><span class="meta-value">${formatCoord(p.lng, 'E', 'W')}</span></div>
+        ${parent ? `<div class="meta-item"><span class="meta-label">${p.level === 2 ? 'Division' : 'District'}</span><span class="meta-value">${escapeHtml(parent.properties.name)}</span></div>` : ''}
+        ${p.childrenCount ? `<div class="meta-item"><span class="meta-label">Contained units</span><span class="meta-value">${p.childrenCount}</span></div>` : ''}
+      </div>
+      ${childrenMarkup}
+      ${p.level === 3 ? `<div class="section-card"><div class="section-card-title"><span>Census reference</span></div><p class="muted-note">The bundled boundary file has no per-upazila population values. BBS Statistical Yearbook 2025, Table 2.05 reports household, population, household size, and literacy by upazila for 2022.</p><a class="link-subtle" href="${escapeHtml(censusLink)}" target="_blank" rel="noopener noreferrer">Open BBS upazila table ↗</a></div>` : ''}
+      <p class="muted-note">Area is calculated from simplified GeoJSON and coordinates are approximate boundary-derived focus points. Select a listed child unit or click its boundary on the globe.</p>
+    `
+  );
 }
 
 function setPinMode(enabled) {
@@ -121,6 +234,13 @@ function hideInspector() {
   inspector.classList.add('hidden');
   earth.setSelectedCountry(null);
 }
+
+inspectorBody.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-admin-id]');
+  if (!button) return;
+  const feature = findBangladeshFeature(button.dataset.adminId);
+  if (feature) inspectBangladeshFeature(feature);
+});
 
 function renderWarCard(warStatus) {
   if (!warStatus) {
@@ -262,6 +382,8 @@ function inspectCountry(country) {
     `
       ${country.officialName && country.officialName !== country.name ? `<p class="muted-note">${escapeHtml(country.officialName)}</p>` : ''}
 
+      ${country.cca3 === 'BGD' ? '<div id="bangladesh-admin-slot"><div class="section-card"><p class="muted-note">Loading divisions, districts, and upazilas…</p></div></div>' : ''}
+
       <div id="live-war-slot">
         <div class="section-card">
           <div class="section-card-title"><span>War / Conflict Status</span></div>
@@ -315,6 +437,18 @@ function inspectCountry(country) {
       <div id="live-summary-slot"></div>
     `
   );
+
+  if (country.cca3 === 'BGD') {
+    ensureBangladeshAdmin()
+      .then((data) => {
+        const slot = document.getElementById('bangladesh-admin-slot');
+        if (slot) slot.innerHTML = renderBangladeshOverview(data);
+      })
+      .catch(() => {
+        const slot = document.getElementById('bangladesh-admin-slot');
+        if (slot) slot.innerHTML = '<div class="section-card"><p class="muted-note">Bangladesh boundaries could not be loaded. Use the Explorer button to retry.</p></div>';
+      });
+  }
 
   // Wire clickable neighbor chips
   const neighborChips = document.getElementById('neighbor-chips');
@@ -497,6 +631,12 @@ const earth = createEarthScene(globeContainer, {
   onSelectCountry(country) {
     inspectCountry(country);
   },
+  onSelectAdmin(feature) {
+    inspectBangladeshFeature(feature);
+  },
+  onRequestBangladeshAdmin() {
+    ensureBangladeshAdmin().catch(() => {});
+  },
   onSurfaceClick(hit) {
     if (!pinMode) return false;
     setPinMode(false);
@@ -521,13 +661,39 @@ const layerToggles = [
   ['toggle-continents', 'continents'],
   ['toggle-places', 'places'],
   ['toggle-graticules', 'graticules'],
-  ['toggle-autorotate', 'autoRotate']
+  ['toggle-autorotate', 'autoRotate'],
+  ['toggle-bangladesh-divisions', 'bangladeshDivisions'],
+  ['toggle-bangladesh-districts', 'bangladeshDistricts'],
+  ['toggle-bangladesh-upazilas', 'bangladeshUpazilas']
 ];
 
 for (const [id, key] of layerToggles) {
   const el = document.getElementById(id);
   el?.addEventListener('change', () => earth.setLayer(key, el.checked));
 }
+
+bangladeshExploreBtn?.addEventListener('click', async () => {
+  try {
+    await ensureBangladeshAdmin();
+    const country = globeData.countries.find((item) => item.cca3 === 'BGD');
+    if (country) inspectCountry(country);
+    else earth.flyTo(23.685, 90.356, 240);
+  } catch {
+    if (bangladeshStatus) bangladeshStatus.textContent = 'Retry';
+  }
+});
+
+bangladeshDivisionSelect?.addEventListener('change', async () => {
+  const name = bangladeshDivisionSelect.value;
+  if (!name) return;
+  try {
+    const data = await ensureBangladeshAdmin();
+    const division = data.levels.divisions.features.find((feature) => feature.properties.name === name);
+    if (division) inspectBangladeshFeature(division);
+  } catch {
+    if (bangladeshStatus) bangladeshStatus.textContent = 'Retry';
+  }
+});
 
 btnPinMode.addEventListener('click', () => setPinMode(!pinMode));
 btnResetView.addEventListener('click', () => {

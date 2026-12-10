@@ -10,6 +10,7 @@ const COUNTRY_ZOOM_TIER1 = 245; // Large/major countries appear
 const COUNTRY_ZOOM_TIER2 = 205; // Medium countries appear
 const COUNTRY_ZOOM_TIER3 = 172; // All countries & small territories appear
 const CONTINENT_HIDE_DISTANCE = 190; // Hide continent labels when zoomed into countries
+const BANGLADESH_CENTER = { lat: 23.685, lng: 90.356 };
 
 function latLngToVec3(globe, lat, lng, altitude = 0) {
   const { x, y, z } = globe.getCoords(lat, lng, altitude);
@@ -51,6 +52,32 @@ function buildBorderLines(globe, countries, { color = 0xc8e0ff, opacity = 0.42, 
     depthWrite: false
   });
   return new THREE.LineSegments(geometry, material);
+}
+
+function buildAdminLines(globe, features, { color, opacity, altitude }) {
+  const positions = [];
+  const pushRing = (ring) => {
+    for (let i = 0; i < ring.length - 1; i += 1) {
+      const [lng1, lat1] = ring[i];
+      const [lng2, lat2] = ring[i + 1];
+      const a = globe.getCoords(lat1, lng1, altitude);
+      const b = globe.getCoords(lat2, lng2, altitude);
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  };
+  for (const feature of features) {
+    const geometry = feature.geometry;
+    if (geometry.type === 'Polygon') geometry.coordinates.forEach(pushRing);
+    else if (geometry.type === 'MultiPolygon') geometry.coordinates.forEach((polygon) => polygon.forEach(pushRing));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false
+  }));
 }
 
 function buildCoordinateGuides(globe) {
@@ -145,7 +172,7 @@ function countryLabelColor(conflictInfo) {
 }
 
 export function createEarthScene(container, callbacks = {}) {
-  const { onSelectCountry, onSurfaceClick, onPointerCoords } = callbacks;
+  const { onSelectCountry, onSelectAdmin, onRequestBangladeshAdmin, onSurfaceClick, onPointerCoords } = callbacks;
 
   const scene = new THREE.Scene();
 
@@ -224,6 +251,8 @@ export function createEarthScene(container, callbacks = {}) {
 
   // Custom lightweight layers attached to the globe
   let borderLines = null;
+  const adminLineGroups = { divisions: null, districts: null, upazilas: null };
+  let requestedBangladeshAdmin = false;
   const labelGroup = new THREE.Group();
   const countryLabelGroup = new THREE.Group();
   globe.add(labelGroup);
@@ -240,6 +269,8 @@ export function createEarthScene(container, callbacks = {}) {
     selectedContinent: null,
     conflictsByCountry: {},
     selectedCca3: null,
+    selectedAdmin: null,
+    adminLevels: null,
     layers: {
       borders: true,
       countryNames: true,
@@ -248,7 +279,10 @@ export function createEarthScene(container, callbacks = {}) {
       continents: true,
       places: true,
       graticules: true,
-      autoRotate: false
+      autoRotate: false,
+      bangladeshDivisions: true,
+      bangladeshDistricts: true,
+      bangladeshUpazilas: true
     }
   };
 
@@ -287,17 +321,58 @@ export function createEarthScene(container, callbacks = {}) {
   }
 
   function refreshSelectedPolygon() {
-    const selected = state.selectedCca3
+    const selected = state.selectedAdmin || (state.selectedCca3
       ? state.countries.find((c) => c.cca3 === state.selectedCca3 && c.geometry)
-      : null;
+      : null);
 
     globe
       .polygonsData(selected ? [selected] : [])
       .polygonGeoJsonGeometry((d) => d.geometry)
-      .polygonCapColor(() => 'rgba(77, 163, 255, 0.42)')
-      .polygonSideColor(() => 'rgba(77, 163, 255, 0.6)')
-      .polygonStrokeColor(() => '#93c5fd')
+      .polygonCapColor(() => state.selectedAdmin ? 'rgba(45, 212, 191, 0.38)' : 'rgba(77, 163, 255, 0.42)')
+      .polygonSideColor(() => state.selectedAdmin ? 'rgba(45, 212, 191, 0.56)' : 'rgba(77, 163, 255, 0.6)')
+      .polygonStrokeColor(() => state.selectedAdmin ? '#5eead4' : '#93c5fd')
       .polygonAltitude(() => 0.015);
+  }
+
+  function setBangladeshAdmin(data) {
+    for (const group of Object.values(adminLineGroups)) {
+      if (!group) continue;
+      globe.remove(group);
+      group.geometry.dispose();
+      group.material.dispose();
+    }
+    state.adminLevels = data?.levels || null;
+    const styles = {
+      divisions: { color: 0x5eead4, opacity: 0.98, altitude: 0.018 },
+      districts: { color: 0xfacc15, opacity: 0.88, altitude: 0.021 },
+      upazilas: { color: 0xfb7185, opacity: 0.78, altitude: 0.024 }
+    };
+    for (const [key, style] of Object.entries(styles)) {
+      adminLineGroups[key] = state.adminLevels?.[key]
+        ? buildAdminLines(globe, state.adminLevels[key].features, style)
+        : null;
+      if (adminLineGroups[key]) globe.add(adminLineGroups[key]);
+    }
+    requestRender();
+  }
+
+  function refreshAdminVisibility(camDir, camDistance) {
+    const center = latLngToVec3(globe, BANGLADESH_CENTER.lat, BANGLADESH_CENTER.lng).normalize();
+    const facingBangladesh = center.dot(camDir) > 0.78;
+    if (!state.adminLevels && facingBangladesh && camDistance <= 310 && onRequestBangladeshAdmin && !requestedBangladeshAdmin) {
+      requestedBangladeshAdmin = true;
+      onRequestBangladeshAdmin();
+    }
+    const levels = [
+      ['divisions', 'bangladeshDivisions', 330],
+      ['districts', 'bangladeshDistricts', 250],
+      ['upazilas', 'bangladeshUpazilas', 185]
+    ];
+    for (const [key, layerKey, maxDistance] of levels) {
+      if (adminLineGroups[key]) {
+        adminLineGroups[key].visible = facingBangladesh && camDistance <= maxDistance && state.layers[layerKey];
+      }
+    }
   }
 
   function refreshPoints() {
@@ -442,6 +517,7 @@ export function createEarthScene(container, callbacks = {}) {
   }
 
   function updateZoomLabels(camDir, camDistance) {
+    refreshAdminVisibility(camDir, camDistance);
     // Update continents / waters / places visibility
     for (const sprite of labelGroup.children) {
       const facing = sprite.userData.normal.dot(camDir) > 0.15;
@@ -500,6 +576,15 @@ export function createEarthScene(container, callbacks = {}) {
     requestRender();
   }
 
+  function setSelectedAdmin(feature) {
+    state.selectedAdmin = feature || null;
+    state.selectedCca3 = feature ? 'BGD' : null;
+    state.selectedContinent = null;
+    refreshContinentBorders();
+    refreshSelectedPolygon();
+    requestRender();
+  }
+
   function setConflicts(byCountry) {
     state.conflictsByCountry = byCountry || {};
     rebuildCountryLabelEntries();
@@ -515,6 +600,7 @@ export function createEarthScene(container, callbacks = {}) {
   }
 
   function setSelectedCountry(cca3) {
+    state.selectedAdmin = null;
     state.selectedCca3 = cca3 || null;
     state.selectedContinent = null;
     refreshContinentBorders();
@@ -524,6 +610,7 @@ export function createEarthScene(container, callbacks = {}) {
   }
 
   function setSelectedContinent(name) {
+    state.selectedAdmin = null;
     state.selectedContinent = name || null;
     state.selectedCca3 = null;
     refreshContinentBorders();
@@ -542,6 +629,16 @@ export function createEarthScene(container, callbacks = {}) {
     }
     if (key === 'autoRotate') controls.autoRotate = state.layers.autoRotate;
     requestRender();
+  }
+
+  function findAdminAt(lat, lng) {
+    if (!state.adminLevels) return null;
+    for (const key of ['upazilas', 'districts', 'divisions']) {
+      if (!adminLineGroups[key]?.visible) continue;
+      const match = state.adminLevels[key]?.features.find((feature) => pointInGeometry(lng, lat, feature.geometry));
+      if (match) return match;
+    }
+    return null;
   }
 
   function flyTo(lat, lng, distance = 220, durationMs = 750) {
@@ -632,6 +729,12 @@ export function createEarthScene(container, callbacks = {}) {
       return;
     }
 
+    const adminFeature = findAdminAt(hit.lat, hit.lng);
+    if (adminFeature && onSelectAdmin) {
+      onSelectAdmin(adminFeature);
+      return;
+    }
+
     if (onSelectCountry) {
       const country = findCountryAt(hit.lat, hit.lng);
       if (country) {
@@ -712,8 +815,10 @@ export function createEarthScene(container, callbacks = {}) {
   return {
     setActive,
     setData,
+    setBangladeshAdmin,
     setConflicts,
     setPlaces,
+    setSelectedAdmin,
     setSelectedCountry,
     setSelectedContinent,
     setLayer,
@@ -731,6 +836,11 @@ export function createEarthScene(container, callbacks = {}) {
       if (continentBorderLines) {
         continentBorderLines.geometry.dispose();
         continentBorderLines.material.dispose();
+      }
+      for (const group of Object.values(adminLineGroups)) {
+        if (!group) continue;
+        group.geometry.dispose();
+        group.material.dispose();
       }
       for (const line of coordinateGuides.children) {
         line.geometry.dispose();

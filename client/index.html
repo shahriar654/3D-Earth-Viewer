@@ -78,6 +78,31 @@
         </label>
 
         <div class="divider"></div>
+        <div class="places-header">
+          <h2>Bangladesh Explorer</h2>
+          <span id="bangladesh-layer-status" class="badge">Ready</span>
+        </div>
+        <button id="btn-explore-bangladesh" class="btn btn-primary" type="button">Explore Bangladesh</button>
+        <label class="field bd-division-picker">
+          <span>Jump to a division</span>
+          <select id="bangladesh-division-select" class="select-input">
+            <option value="">Choose a division…</option>
+            <option>Barishal</option>
+            <option>Chattogram</option>
+            <option>Dhaka</option>
+            <option>Khulna</option>
+            <option>Mymensingh</option>
+            <option>Rajshahi</option>
+            <option>Rangpur</option>
+            <option>Sylhet</option>
+          </select>
+        </label>
+        <label class="toggle"><input id="toggle-bangladesh-divisions" type="checkbox" checked /><span>Division borders</span></label>
+        <label class="toggle"><input id="toggle-bangladesh-districts" type="checkbox" checked /><span>District borders</span></label>
+        <label class="toggle"><input id="toggle-bangladesh-upazilas" type="checkbox" checked /><span>Upazila / thana borders</span></label>
+        <p class="muted-note">Zoom in over Bangladesh to reveal finer boundaries. Click an area to inspect it.</p>
+
+        <div class="divider"></div>
 
         <h2>Continents</h2>
         <div id="continents-list" class="chip-list"></div>

@@ -514,6 +514,63 @@ body,
   border-color: var(--accent);
 }
 
+.bd-division-picker {
+  margin: 0;
+}
+
+.admin-unit-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.admin-unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgba(77, 163, 255, 0.08);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.admin-unit-chip span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.admin-unit-chip:hover {
+  border-color: var(--accent);
+  background: rgba(77, 163, 255, 0.18);
+}
+
+.admin-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.admin-source-details {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.admin-source-details summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
 .section-card {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--panel-border);

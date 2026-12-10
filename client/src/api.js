@@ -14,6 +14,10 @@ export function getGlobeData() {
   return request('/api/globe');
 }
 
+export function getBangladeshAdmin() {
+  return request('/api/bangladesh/admin');
+}
+
 export function getStats() {
   return request('/api/stats');
 }
